@@ -3,46 +3,255 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>教室無線投影</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <title>教室無線投影 v3.0</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    html, body {
+      width: 100%;
+      height: 100%;
       font-family: system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
-      background: #0f172a;
+      background-color: #1e293b;
       color: #f8fafc;
-      height: 100dvh;
-      width: 100dvw;
       overflow: hidden;
       user-select: none;
     }
     .hidden { display: none !important; }
 
+    /* 版本標籤：用來確認沒有讀到舊版快取 */
+    #ver-tag {
+      position: fixed;
+      top: 12px;
+      right: 16px;
+      z-index: 100;
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #cbd5e1;
+    }
+
     /* ===== 電腦端：等待掃描畫面 ===== */
+    #pc-view {
+      width: 100%;
+      height: 100%;
+    }
     #pc-lobby {
+      width: 100%;
       height: 100%;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 18px;
       padding: 24px;
       text-align: center;
     }
+    .title {
+      font-size: 1.8rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      color: #cbd5e1;
+      font-size: 1rem;
+      max-width: 480px;
+      line-height: 1.6;
+      margin-bottom: 20px;
+    }
     .qr-card {
       background: #ffffff;
+      color: #0f172a;
       padding: 20px;
       border-radius: 20px;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-      min-width: 240px;
-      min-height: 240px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      min-width: 260px;
+      min-height: 260px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+    #qrcode img, #qrcode canvas {
+      display: block;
+      width: 220px;
+      height: 220px;
+    }
+    #room-url-hint {
+      margin-top: 8px;
+      font-size: 0.75rem;
+      color: #64748b;
+      word-break: break-all;
+      max-width: 240px;
+    }
+    .status-badge {
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: #0f172a;
+      border: 1px solid #475569;
+      font-size: 0.95rem;
+      color: #38bdf8;
+    }
+
+    /* ===== 電腦端：投影舞台 ===== */
+    #pc-stage {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      background: #000000;
+      overflow: hidden;
+    }
+    #remoteVideo {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform-origin: center center;
+      background: #000000;
+    }
+
+    /* 左上角診斷狀態列 */
+    #diag-box {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      color: #e2e8f0;
+      max-width: 420px;
+      transition: opacity 0.3s;
+    }
+    #diag-box.ok-idle { opacity: 0; pointer-events: none; }
+
+    /* 手動點擊播放救援遮罩 */
+    #play-rescue {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 55;
+      background: rgba(0, 0, 0, 0.75);
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    #qrcode img, #qrcode canvas { display: block; }
-    .title { font-size: 1.8rem; font-weight: 700; }
-    .subtitle { color: #94a3b8; font-size: 1rem; max-width: 480px; line-height: 1.6; }
-    .status-badge {
-      padding: 6
+
+    /* 電腦端浮動控制列 */
+    #pc-controls {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      padding: 10px 16px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      z-index: 50;
+      transition: opacity 0.3s ease;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 95%;
+    }
+    #pc-controls.idle { opacity: 0; pointer-events: none; }
+
+    button {
+      cursor: pointer;
+      border: 1px solid #475569;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      background: #1e293b;
+      color: #f8fafc;
+    }
+    button:hover { background: #334155; }
+    button.primary { background: #2563eb; border-color: #3b82f6; }
+    button.primary:hover { background: #1d4ed8; }
+    button.danger { background: #dc2626; border-color: #ef4444; }
+
+    /* ===== 手機發送端介面 ===== */
+    #mobile-sender {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px;
+      overflow-y: auto;
+    }
+    .mobile-header { text-align: center; margin-bottom: 8px; }
+    .preview-box {
+      flex: 1;
+      min-height: 200px;
+      background: #020617;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 10px 0;
+    }
+    #localVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .action-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .action-grid .full-width { grid-column: span 2; }
+    .notice-box {
+      background: rgba(245, 158, 11, 0.18);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="ver-tag">v3.0</div>
+
+  <!-- ================= 電腦大螢幕端 ================= -->
+  <div id="pc-view">
+    <div id="pc-lobby">
+      <div class="title">教室大螢幕無線投影</div>
+      <div class="subtitle">請用手機開啟相機掃描下方 QR Code（建議以 Chrome 開啟）</div>
+      <div class="qr-card">
+        <div id="qrcode">正在產生 QR Code...</div>
+        <div id="room-url-hint"></div>
+      </div>
+      <div id="pc-status" class="status-badge">正在載入連線模組...</div>
+    </div>
+
+    <div id="pc-stage" class="hidden">
+      <video id="remoteVideo" autoplay playsinline muted></video>
+      <div id="diag-box">等待影像串流進入...</div>
+
+      <div id="play-rescue" class="hidden">
+        <button id="btn-force-play" class="primary" style="font-size:1.2rem; padding:16px 28px;">
+          ▶ 點擊此處開始顯示投影畫面
+        </button>
+      </div>
+
+      <div id="pc-controls">
+        <button id="btn-rotate">↻ 旋轉 90° (0°)</button>
+        <button id="btn-fit">⛶ 模式：完整滿版</button>
+        <button id="btn-mirror">⇄ 左右鏡像</button>
+        <button id="btn-mute">🔇 點擊開啟聲音</

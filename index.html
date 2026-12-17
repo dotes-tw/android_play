@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>教室無線投影</title>
-  <!-- PeerJS (WebRTC 信令) 與 QRCode 產生器 -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
@@ -18,7 +17,6 @@
       overflow: hidden;
       user-select: none;
     }
-
     .hidden { display: none !important; }
 
     /* ===== 電腦端：等待掃描畫面 ===== */
@@ -28,7 +26,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 20px;
+      gap: 18px;
       padding: 24px;
       text-align: center;
     }
@@ -38,11 +36,9 @@
       border-radius: 20px;
       box-shadow: 0 20px 50px rgba(0,0,0,0.5);
     }
-    #qrcode img, #qrcode canvas {
-      display: block;
-    }
-    .title { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.5px; }
-    .subtitle { color: #94a3b8; font-size: 1rem; max-width: 460px; line-height: 1.6; }
+    #qrcode img, #qrcode canvas { display: block; }
+    .title { font-size: 1.8rem; font-weight: 700; }
+    .subtitle { color: #94a3b8; font-size: 1rem; max-width: 480px; line-height: 1.6; }
     .status-badge {
       padding: 6px 16px;
       border-radius: 999px;
@@ -52,7 +48,7 @@
       color: #38bdf8;
     }
 
-    /* ===== 電腦端：投影舞台 (自動滿版與直橫轉換核心) ===== */
+    /* ===== 電腦端：投影舞台 ===== */
     #pc-stage {
       position: fixed;
       inset: 0;
@@ -67,7 +63,36 @@
       background: #000;
     }
 
-    /* 電腦端浮動控制列 (滑鼠移動時顯示，閒置自動隱藏) */
+    /* 左上角診斷狀態列（正常播放後可自動淡化） */
+    #diag-box {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255,255,255,0.2);
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      color: #e2e8f0;
+      max-width: 380px;
+      transition: opacity 0.3s;
+    }
+    #diag-box.ok-idle { opacity: 0; pointer-events: none; }
+
+    /* 手動點擊播放救援遮罩（當瀏覽器阻擋自動播放時才會出現） */
+    #play-rescue {
+      position: fixed;
+      inset: 0;
+      z-index: 55;
+      background: rgba(0,0,0,0.75);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 電腦端浮動控制列 */
     #pc-controls {
       position: fixed;
       bottom: 24px;
@@ -84,6 +109,8 @@
       transition: opacity 0.3s ease;
       flex-wrap: wrap;
       justify-content: center;
+      width: max-content;
+      max-width: 95vw;
     }
     #pc-controls.idle { opacity: 0; pointer-events: none; }
 
@@ -111,13 +138,13 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 20px;
+      padding: 18px;
       overflow-y: auto;
     }
-    .mobile-header { text-align: center; margin-bottom: 12px; }
+    .mobile-header { text-align: center; margin-bottom: 8px; }
     .preview-box {
       flex: 1;
-      min-height: 220px;
+      min-height: 200px;
       background: #020617;
       border: 1px solid #1e293b;
       border-radius: 16px;
@@ -126,7 +153,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      margin: 12px 0;
+      margin: 10px 0;
     }
     #localVideo {
       width: 100%;
@@ -157,7 +184,7 @@
   <div id="pc-view" class="hidden" style="height:100%;">
     <div id="pc-lobby">
       <div class="title">教室大螢幕無線投影</div>
-      <div class="subtitle">免裝 App・免接線・免連同一個 Wi-Fi<br>請用手機開啟相機掃描下方 QR Code</div>
+      <div class="subtitle">請用手機開啟相機掃描下方 QR Code</div>
       <div class="qr-card">
         <div id="qrcode"></div>
       </div>
@@ -166,13 +193,24 @@
 
     <div id="pc-stage" class="hidden">
       <video id="remoteVideo" autoplay playsinline muted></video>
+
+      <!-- 連線診斷面板 -->
+      <div id="diag-box">等待影像串流進入...</div>
+
+      <!-- 自動播放被阻擋時的救援按鈕 -->
+      <div id="play-rescue" class="hidden">
+        <button id="btn-force-play" class="primary" style="font-size:1.2rem; padding:16px 28px;">
+          ▶ 點擊此處開始顯示投影畫面
+        </button>
+      </div>
+
       <div id="pc-controls">
-        <button id="btn-rotate">↻ 旋轉 90° (目前 0°)</button>
+        <button id="btn-rotate">↻ 旋轉 90° (0°)</button>
         <button id="btn-fit">⛶ 模式：完整滿版</button>
         <button id="btn-mirror">⇄ 左右鏡像</button>
         <button id="btn-mute">🔇 點擊開啟聲音</button>
         <button id="btn-fullscreen">全螢幕</button>
-        <button id="btn-show-qr">顯示 QR Code</button>
+        <button id="btn-show-qr">返回 QR Code</button>
       </div>
     </div>
   </div>
@@ -180,7 +218,7 @@
   <!-- ================= 手機發送端 ================= -->
   <div id="mobile-sender" class="hidden">
     <div class="mobile-header">
-      <h2 style="font-size:1.3rem; margin-bottom:6px;">手機投影控制器</h2>
+      <h2 style="font-size:1.25rem; margin-bottom:6px;">手機投影控制器</h2>
       <div id="mobile-status" class="status-badge">準備連線至大螢幕...</div>
       <div id="mobile-warn" class="notice-box hidden"></div>
     </div>
@@ -191,25 +229,21 @@
     </div>
 
     <div class="action-grid">
-      <button id="btn-share-screen" class="primary full-width">📱 投影手機螢幕畫面</button>
       <button id="btn-share-cam" class="primary full-width">📷 開啟相機實物投影（拍課本/考卷）</button>
+      <button id="btn-share-screen" class="full-width">📱 投影手機螢幕畫面（限支援瀏覽器）</button>
       <button id="btn-switch-cam" class="hidden">🔄 切換前後鏡頭</button>
-      <button id="btn-remote-rotate" class="hidden">↻ 遙控大螢幕旋轉 90°</button>
-      <button id="btn-remote-fit" class="hidden full-width">⛶ 遙控大螢幕切換：完整 / 填滿裁切</button>
+      <button id="btn-remote-rotate" class="hidden">↻ 遙控旋轉 90°</button>
+      <button id="btn-remote-fit" class="hidden full-width">⛶ 遙控切換：完整 / 填滿裁切</button>
       <button id="btn-stop" class="danger full-width hidden">⏹ 停止投影</button>
     </div>
   </div>
 
   <script>
-    // =========================================================
-    // WebRTC 跨網穿透設定 (STUN + TURN)
-    // 若校園防火牆與手機 4G/5G 跨網無法直連，請於下方加入 TURN 伺服器
-    // =========================================================
     const RTC_CONFIG = {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' }
-        /* 跨校園防火牆建議取消註解並填入免費申請的 TURN 帳號 (如 Metered OpenRelay):
+        /* 若診斷面板顯示「ICE 失敗 / 流量 0 KB」，代表校內 Wi-Fi 與有線網路有防火牆隔離，請填入免費 TURN 伺服器：
         ,{
           urls: [
             "turn:standard.relay.metered.ca:80",
@@ -226,7 +260,6 @@
     const params = new URLSearchParams(window.location.search);
     const targetRoomId = params.get('room');
 
-    // 防止教學途中手機或電腦螢幕自動休眠
     async function requestWakeLock() {
       if ('wakeLock' in navigator) {
         try { await navigator.wakeLock.request('screen'); } catch (_) {}
@@ -240,7 +273,7 @@
     }
 
     // =========================================================
-    // 1. 電腦大螢幕接收端邏輯
+    // 1. 電腦大螢幕接收端
     // =========================================================
     function initReceiverPC() {
       document.getElementById('pc-view').classList.remove('hidden');
@@ -249,13 +282,15 @@
       const stageEl = document.getElementById('pc-stage');
       const videoEl = document.getElementById('remoteVideo');
       const controlsEl = document.getElementById('pc-controls');
+      const diagEl = document.getElementById('diag-box');
+      const rescueEl = document.getElementById('play-rescue');
 
-      // 顯示狀態參數
-      let rotation = 0;          // 0, 90, 180, 270
-      let fitMode = 'contain';   // 'contain' (完整顯示不裁切) 或 'cover' (填滿螢幕無黑邊)
+      let rotation = 0;
+      let fitMode = 'contain';
       let isMirrored = false;
+      let statsTimer = null;
+      let isVideo Flowing = false;
 
-      // 產生簡短房間代碼，讓 QR Code 密度低、遠距離好掃描
       const roomId = 'edu-' + Math.random().toString(36).substring(2, 9);
       const joinUrl = `${window.location.origin}${window.location.pathname}?room=${roomId}`;
 
@@ -268,13 +303,11 @@
         correctLevel: QRCode.CorrectLevel.M
       });
 
-      // 核心排版函式：直轉橫 / 橫轉直 + 瀏覽器任意縮放自動滿版
       function updateStageLayout() {
         const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
         const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
         const isRotated90 = (rotation % 180 !== 0);
 
-        // 當旋轉 90° 或 270° 時，將 video 的寬高設為視窗的「高 × 寬」，再以中心旋轉即可完美滿版
         videoEl.style.width = (isRotated90 ? vh : vw) + 'px';
         videoEl.style.height = (isRotated90 ? vw : vh) + 'px';
         videoEl.style.objectFit = fitMode;
@@ -288,9 +321,13 @@
         window.visualViewport.addEventListener('resize', updateStageLayout);
       }
 
+      // 關鍵修復：當手機畫面真正解碼出解析度或手機旋轉時，重新計算滿版尺寸
+      videoEl.addEventListener('loadedmetadata', updateStageLayout);
+      videoEl.addEventListener('resize', updateStageLayout);
+
       function rotate90() {
         rotation = (rotation + 90) % 360;
-        document.getElementById('btn-rotate').textContent = `↻ 旋轉 90° (目前 ${rotation}°)`;
+        document.getElementById('btn-rotate').textContent = `↻ 旋轉 90° (${rotation}°)`;
         updateStageLayout();
       }
 
@@ -301,7 +338,6 @@
         updateStageLayout();
       }
 
-      // 綁定電腦端控制按鈕
       document.getElementById('btn-rotate').onclick = rotate90;
       document.getElementById('btn-fit').onclick = toggleFit;
       document.getElementById('btn-mirror').onclick = () => {
@@ -323,16 +359,24 @@
         stageEl.classList.add('hidden');
         lobbyEl.classList.remove('hidden');
       };
+      document.getElementById('btn-force-play').onclick = () => {
+        videoEl.muted = true;
+        videoEl.play().then(() => {
+          rescueEl.classList.add('hidden');
+        }).catch(() => {});
+      };
 
-      // 滑鼠閒置 3 秒自動隱藏控制列
       let idleTimer;
       document.addEventListener('mousemove', () => {
         controlsEl.classList.remove('idle');
+        diagEl.classList.remove('ok-idle');
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => controlsEl.classList.add('idle'), 3000);
+        idleTimer = setTimeout(() => {
+          controlsEl.classList.add('idle');
+          if (isVideoFlowing) diagEl.classList.add('ok-idle');
+        }, 3500);
       });
 
-      // 建立 PeerJS 接收端
       const peer = new Peer(roomId, { config: RTC_CONFIG });
 
       peer.on('open', () => {
@@ -340,40 +384,93 @@
         requestWakeLock();
       });
 
-      // 接收手機端傳來的遙控指令 (旋轉 / 滿版切換 / 停止)
       peer.on('connection', (conn) => {
-        statusEl.textContent = '手機已連線，等待選擇投影畫面...';
+        statusEl.textContent = '手機已配對！請在手機點選投影模式...';
         conn.on('data', (msg) => {
           if (msg.cmd === 'rotate') rotate90();
           if (msg.cmd === 'fit') toggleFit();
           if (msg.cmd === 'stop') {
+            if (statsTimer) clearInterval(statsTimer);
             videoEl.srcObject = null;
             stageEl.classList.add('hidden');
             lobbyEl.classList.remove('hidden');
-            statusEl.textContent = '投影已暫停，可隨時重新傳送';
+            statusEl.textContent = '投影已暫停，可隨時從手機重新傳送';
           }
         });
       });
 
-      // 接收手機端視訊串流
       peer.on('call', (call) => {
+        lobbyEl.classList.add('hidden');
+        stageEl.classList.remove('hidden');
+        isVideoFlowing = false;
+        diagEl.classList.remove('ok-idle');
+        diagEl.innerHTML = '收到手機呼叫，正在建立校內影像通道...';
+
         call.answer();
+
+        // 監控底層 WebRTC ICE 連線與實際收到的影像位元組，精準判斷黑畫面原因
+        if (statsTimer) clearInterval(statsTimer);
+        let checkCount = 0;
+
+        statsTimer = setInterval(async () => {
+          checkCount++;
+          const pc = call.peerConnection;
+          if (!pc) return;
+
+          const iceState = pc.iceConnectionState;
+          let bytesReceived = 0;
+
+          try {
+            const stats = await pc.getStats();
+            stats.forEach(report => {
+              if (report.type === 'inbound-rtp' && report.kind === 'video') {
+                bytesReceived = report.bytesReceived || 0;
+              }
+            });
+          } catch (_) {}
+
+          const kb = Math.round(bytesReceived / 1024);
+          const res = (videoEl.videoWidth > 0) ? `${videoEl.videoWidth}×${videoEl.videoHeight}` : '尚未收到畫面幀';
+
+          if (videoEl.videoWidth > 0 && kb > 10) {
+            isVideoFlowing = true;
+            diagEl.innerHTML = `✅ 投影正常｜解析度: ${res}｜已接收: ${kb} KB`;
+          } else if (iceState === 'failed' || iceState === 'disconnected' || (checkCount >= 8 && kb === 0)) {
+            isVideoFlowing = false;
+            diagEl.classList.remove('ok-idle');
+            diagEl.innerHTML =
+              `⚠️ <b>影像被網路防火牆阻擋</b> (ICE: ${iceState}, 流量: ${kb} KB)<br>` +
+              `原因：學校 Wi-Fi 與教室有線網路之間開啟了「網段隔離 / UDP 封鎖」。<br>` +
+              `解法：請在程式碼 RTC_CONFIG 填入免費 TURN 伺服器，或讓電腦連手機熱點測試。`;
+          } else {
+            diagEl.innerHTML = `⏳ 正在穿透網路... (ICE: ${iceState}｜流量: ${kb} KB｜${res})`;
+          }
+        }, 1000);
+
         call.on('stream', (remoteStream) => {
           videoEl.srcObject = remoteStream;
-          videoEl.play().catch(() => {});
-          lobbyEl.classList.add('hidden');
-          stageEl.classList.remove('hidden');
+          videoEl.muted = true; // 確保靜音以通過瀏覽器自動播放限制
           updateStageLayout();
+
+          const playPromise = videoEl.play();
+          if (playPromise !== undefined) {
+            playPromise.then(() => {
+              rescueEl.classList.add('hidden');
+            }).catch(() => {
+              // 若瀏覽器仍阻擋自動播放，跳出大按鈕讓老師點一下
+              rescueEl.classList.remove('hidden');
+            });
+          }
         });
       });
 
       peer.on('error', (err) => {
-        statusEl.textContent = '連線發生錯誤：' + err.type;
+        statusEl.textContent = '信令連線錯誤：' + err.type;
       });
     }
 
     // =========================================================
-    // 2. 手機發送端邏輯
+    // 2. 手機發送端
     // =========================================================
     function initSenderMobile(roomId) {
       document.getElementById('mobile-sender').classList.remove('hidden');
@@ -392,23 +489,22 @@
       let currentStream = null;
       let currentCall = null;
       let dataConn = null;
-      let facingMode = 'environment'; // 預設使用後置主鏡頭拍教材
+      let facingMode = 'environment';
 
-      // 檢查行動瀏覽器是否支援 getDisplayMedia
       const supportsScreenShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
       if (!supportsScreenShare) {
         warnEl.classList.remove('hidden');
-        warnEl.textContent = '提示：目前手機瀏覽器未開放直接擷取「手機桌面/其他 App」，建議點擊下方「開啟相機實物投影」拍攝教材或手寫畫面。';
-        btnScreen.style.opacity = '0.5';
+        warnEl.textContent = '提示：Android 手機瀏覽器預設僅開放「相機實物投影」，請點選第一顆藍色按鈕拍攝課本或手寫畫面。';
+        btnScreen.style.opacity = '0.45';
       }
 
       const peer = new Peer({ config: RTC_CONFIG });
 
       peer.on('open', () => {
         statusEl.textContent = '正在配對大螢幕...';
-        dataConn = peer.connect(roomId);
+        dataConn = peer.connect(roomId, { reliable: true });
         dataConn.on('open', () => {
-          statusEl.textContent = '已連上大螢幕！請選擇投影模式';
+          statusEl.textContent = '✅ 已連上大螢幕！請點下方按鈕開始投影';
           requestWakeLock();
         });
       });
@@ -426,21 +522,22 @@
         stopCurrentStream();
         currentStream = stream;
         localVideo.srcObject = stream;
+        localVideo.play().catch(() => {});
         placeholder.classList.add('hidden');
 
         if (currentCall) currentCall.close();
         currentCall = peer.call(roomId, stream);
 
-        statusEl.textContent = '投影進行中';
+        statusEl.textContent = '📡 正在傳送畫面至大螢幕...';
         btnStop.classList.remove('hidden');
         btnRemoteRotate.classList.remove('hidden');
         btnRemoteFit.classList.remove('hidden');
         btnSwitchCam.classList.toggle('hidden', !isCamera);
 
-        // 當使用者從系統通知列按「停止分享」時自動清理
-        stream.getVideoTracks()[0].onended = () => {
-          handleStop();
-        };
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) {
+          videoTrack.onended = () => handleStop();
+        }
       }
 
       function handleStop() {
@@ -454,48 +551,49 @@
         statusEl.textContent = '已停止投影';
       }
 
-      // 模式 A：螢幕畫面投影
-      btnScreen.onclick = async () => {
-        if (!supportsScreenShare) {
-          alert('你使用的手機瀏覽器未開放網頁直接錄製系統螢幕（Android Chrome 安全限制）。請改用「相機實物投影」，或在支援螢幕擷取的平板/桌面瀏覽器上操作。');
-          return;
-        }
-        try {
-          const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: { ideal: 30 } },
-            audio: true
-          });
-          publishStream(stream, false);
-        } catch (err) {
-          statusEl.textContent = '未取得螢幕畫面權限';
-        }
-      };
-
-      // 模式 B：相機實物投影
+      // 相機實物投影（改用高相容度參數，避免部分 Android 機型因強制 1080p 而回傳黑畫面）
       async function startCamera() {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: facingMode },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 }
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
             },
             audio: false
           });
           publishStream(stream, true);
         } catch (err) {
-          alert('無法開啟相機，請確認網址為 HTTPS 且已允許相機權限。');
+          // 若指定解析度失敗，退回最基礎相機請求確保一定有畫面
+          try {
+            const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            publishStream(fallbackStream, true);
+          } catch (err2) {
+            alert('無法開啟相機：' + err2.message + '\n請確認網址開頭為 https:// 且已允許瀏覽器使用相機。');
+          }
         }
       }
 
       btnCam.onclick = startCamera;
+
+      btnScreen.onclick = async () => {
+        if (!supportsScreenShare) {
+          alert('Android 手機版瀏覽器未開放錄製系統桌面，請改點選「開啟相機實物投影」。');
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          publishStream(stream, false);
+        } catch (err) {
+          statusEl.textContent = '已取消螢幕畫面選取';
+        }
+      };
 
       btnSwitchCam.onclick = () => {
         facingMode = (facingMode === 'environment') ? 'user' : 'environment';
         startCamera();
       };
 
-      // 手機遠端遙控大螢幕旋轉與滿版
       btnRemoteRotate.onclick = () => {
         if (dataConn && dataConn.open) dataConn.send({ cmd: 'rotate' });
       };

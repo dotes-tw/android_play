@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>教室無線投影</title>
+  <!-- PeerJS (WebRTC 信令) 與 QRCode 產生器 -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Microsoft JhengHei", sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      height: 100dvh;
+      width: 100dvw;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .hidden { display: none !important; }
+
+    /* ===== 電腦端：等待掃描畫面 ===== */
+    #pc-lobby {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 24px;
+      text-align: center;
+    }
+    .qr-card {
+      background: #ffffff;
+      padding: 20px;
+      border-radius: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    #qrcode img, #qrcode canvas {
+      display: block;
+    }
+    .title { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.5px; }
+    .subtitle { color: #94a3b8; font-size: 1rem; max-width: 460px; line-height: 1.6; }
+    .status-badge {
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      font-size: 0.9rem;
+      color: #38bdf8;
+    }
+
+    /* ===== 電腦端：投影舞台 (自動滿版與直橫轉換核心) ===== */
+    #pc-stage {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      overflow: hidden;
+    }
+    #remoteVideo {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform-origin: center center;
+      background: #000;
+    }
+
+    /* 電腦端浮動控制列 (滑鼠移動時顯示，閒置自動隱藏) */
+    #pc-controls {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      padding: 10px 16px;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 999px;
+      z-index: 50;
+      transition: opacity 0.3s ease;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    #pc-controls.idle { opacity: 0; pointer-events: none; }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button:hover { background: #334155; }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #2563eb; border-color: #3b82f6; }
+    button.primary:hover { background: #1d4ed8; }
+    button.danger { background: #dc2626; border-color: #ef4444; }
+
+    /* ===== 手機發送端介面 ===== */
+    #mobile-sender {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px;
+      overflow-y: auto;
+    }
+    .mobile-header { text-align: center; margin-bottom: 12px; }
+    .preview-box {
+      flex: 1;
+      min-height: 220px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 16px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 12px 0;
+    }
+    #localVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .action-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .action-grid .full-width { grid-column: span 2; }
+    .notice-box {
+      background: rgba(245, 158, 11, 0.15);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fcd34d;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ================= 電腦大螢幕端 ================= -->
+  <div id="pc-view" class="hidden" style="height:100%;">
+    <div id="pc-lobby">
+      <div class="title">教室大螢幕無線投影</div>
+      <div class="subtitle">免裝 App・免接線・免連同一個 Wi-Fi<br>請用手機開啟相機掃描下方 QR Code</div>
+      <div class="qr-card">
+        <div id="qrcode"></div>
+      </div>
+      <div id="pc-status" class="status-badge">正在建立連線通道...</div>
+    </div>
+
+    <div id="pc-stage" class="hidden">
+      <video id="remoteVideo" autoplay playsinline muted></video>
+      <div id="pc-controls">
+        <button id="btn-rotate">↻ 旋轉 90° (目前 0°)</button>
+        <button id="btn-fit">⛶ 模式：完整滿版</button>
+        <button id="btn-mirror">⇄ 左右鏡像</button>
+        <button id="btn-mute">🔇 點擊開啟聲音</button>
+        <button id="btn-fullscreen">全螢幕</button>
+        <button id="btn-show-qr">顯示 QR Code</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 手機發送端 ================= -->
+  <div id="mobile-sender" class="hidden">
+    <div class="mobile-header">
+      <h2 style="font-size:1.3rem; margin-bottom:6px;">手機投影控制器</h2>
+      <div id="mobile-status" class="status-badge">準備連線至大螢幕...</div>
+      <div id="mobile-warn" class="notice-box hidden"></div>
+    </div>
+
+    <div class="preview-box">
+      <video id="localVideo" autoplay playsinline muted></video>
+      <div id="preview-placeholder" style="color:#64748b; font-size:0.9rem; position:absolute;">尚未開啟畫面來源</div>
+    </div>
+
+    <div class="action-grid">
+      <button id="btn-share-screen" class="primary full-width">📱 投影手機螢幕畫面</button>
+      <button id="btn-share-cam" class="primary full-width">📷 開啟相機實物投影（拍課本/考卷）</button>
+      <button id="btn-switch-cam" class="hidden">🔄 切換前後鏡頭</button>
+      <button id="btn-remote-rotate" class="hidden">↻ 遙控大螢幕旋轉 90°</button>
+      <button id="btn-remote-fit" class="hidden full-width">⛶ 遙控大螢幕切換：完整 / 填滿裁切</button>
+      <button id="btn-stop" class="danger full-width hidden">⏹ 停止投影</button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // WebRTC 跨網穿透設定 (STUN + TURN)
+    // 若校園防火牆與手機 4G/5G 跨網無法直連，請於下方加入 TURN 伺服器
+    // =========================================================
+    const RTC_CONFIG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+        /* 跨校園防火牆建議取消註解並填入免費申請的 TURN 帳號 (如 Metered OpenRelay):
+        ,{
+          urls: [
+            "turn:standard.relay.metered.ca:80",
+            "turn:standard.relay.metered.ca:443",
+            "turns:standard.relay.metered.ca:443?transport=tcp"
+          ],
+          username: "你的_TURN_USERNAME",
+          credential: "你的_TURN_PASSWORD"
+        }
+        */
+      ]
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const targetRoomId = params.get('room');
+
+    // 防止教學途中手機或電腦螢幕自動休眠
+    async function requestWakeLock() {
+      if ('wakeLock' in navigator) {
+        try { await navigator.wakeLock.request('screen'); } catch (_) {}
+      }
+    }
+
+    if (!targetRoomId) {
+      initReceiverPC();
+    } else {
+      initSenderMobile(targetRoomId);
+    }
+
+    // =========================================================
+    // 1. 電腦大螢幕接收端邏輯
+    // =========================================================
+    function initReceiverPC() {
+      document.getElementById('pc-view').classList.remove('hidden');
+      const statusEl = document.getElementById('pc-status');
+      const lobbyEl = document.getElementById('pc-lobby');
+      const stageEl = document.getElementById('pc-stage');
+      const videoEl = document.getElementById('remoteVideo');
+      const controlsEl = document.getElementById('pc-controls');
+
+      // 顯示狀態參數
+      let rotation = 0;          // 0, 90, 180, 270
+      let fitMode = 'contain';   // 'contain' (完整顯示不裁切) 或 'cover' (填滿螢幕無黑邊)
+      let isMirrored = false;
+
+      // 產生簡短房間代碼，讓 QR Code 密度低、遠距離好掃描
+      const roomId = 'edu-' + Math.random().toString(36).substring(2, 9);
+      const joinUrl = `${window.location.origin}${window.location.pathname}?room=${roomId}`;
+
+      new QRCode(document.getElementById('qrcode'), {
+        text: joinUrl,
+        width: 240,
+        height: 240,
+        colorDark: '#0f172a',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+
+      // 核心排版函式：直轉橫 / 橫轉直 + 瀏覽器任意縮放自動滿版
+      function updateStageLayout() {
+        const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+        const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        const isRotated90 = (rotation % 180 !== 0);
+
+        // 當旋轉 90° 或 270° 時，將 video 的寬高設為視窗的「高 × 寬」，再以中心旋轉即可完美滿版
+        videoEl.style.width = (isRotated90 ? vh : vw) + 'px';
+        videoEl.style.height = (isRotated90 ? vw : vh) + 'px';
+        videoEl.style.objectFit = fitMode;
+
+        const scaleX = isMirrored ? -1 : 1;
+        videoEl.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scaleX(${scaleX})`;
+      }
+
+      window.addEventListener('resize', updateStageLayout);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', updateStageLayout);
+      }
+
+      function rotate90() {
+        rotation = (rotation + 90) % 360;
+        document.getElementById('btn-rotate').textContent = `↻ 旋轉 90° (目前 ${rotation}°)`;
+        updateStageLayout();
+      }
+
+      function toggleFit() {
+        fitMode = (fitMode === 'contain') ? 'cover' : 'contain';
+        document.getElementById('btn-fit').textContent =
+          fitMode === 'contain' ? '⛶ 模式：完整滿版' : '⛶ 模式：填滿裁切';
+        updateStageLayout();
+      }
+
+      // 綁定電腦端控制按鈕
+      document.getElementById('btn-rotate').onclick = rotate90;
+      document.getElementById('btn-fit').onclick = toggleFit;
+      document.getElementById('btn-mirror').onclick = () => {
+        isMirrored = !isMirrored;
+        updateStageLayout();
+      };
+      document.getElementById('btn-mute').onclick = (e) => {
+        videoEl.muted = !videoEl.muted;
+        e.target.textContent = videoEl.muted ? '🔇 點擊開啟聲音' : '🔊 聲音已開啟';
+      };
+      document.getElementById('btn-fullscreen').onclick = () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen();
+        }
+      };
+      document.getElementById('btn-show-qr').onclick = () => {
+        stageEl.classList.add('hidden');
+        lobbyEl.classList.remove('hidden');
+      };
+
+      // 滑鼠閒置 3 秒自動隱藏控制列
+      let idleTimer;
+      document.addEventListener('mousemove', () => {
+        controlsEl.classList.remove('idle');
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => controlsEl.classList.add('idle'), 3000);
+      });
+
+      // 建立 PeerJS 接收端
+      const peer = new Peer(roomId, { config: RTC_CONFIG });
+
+      peer.on('open', () => {
+        statusEl.textContent = '等待手機掃描連線中...';
+        requestWakeLock();
+      });
+
+      // 接收手機端傳來的遙控指令 (旋轉 / 滿版切換 / 停止)
+      peer.on('connection', (conn) => {
+        statusEl.textContent = '手機已連線，等待選擇投影畫面...';
+        conn.on('data', (msg) => {
+          if (msg.cmd === 'rotate') rotate90();
+          if (msg.cmd === 'fit') toggleFit();
+          if (msg.cmd === 'stop') {
+            videoEl.srcObject = null;
+            stageEl.classList.add('hidden');
+            lobbyEl.classList.remove('hidden');
+            statusEl.textContent = '投影已暫停，可隨時重新傳送';
+          }
+        });
+      });
+
+      // 接收手機端視訊串流
+      peer.on('call', (call) => {
+        call.answer();
+        call.on('stream', (remoteStream) => {
+          videoEl.srcObject = remoteStream;
+          videoEl.play().catch(() => {});
+          lobbyEl.classList.add('hidden');
+          stageEl.classList.remove('hidden');
+          updateStageLayout();
+        });
+      });
+
+      peer.on('error', (err) => {
+        statusEl.textContent = '連線發生錯誤：' + err.type;
+      });
+    }
+
+    // =========================================================
+    // 2. 手機發送端邏輯
+    // =========================================================
+    function initSenderMobile(roomId) {
+      document.getElementById('mobile-sender').classList.remove('hidden');
+      const statusEl = document.getElementById('mobile-status');
+      const warnEl = document.getElementById('mobile-warn');
+      const localVideo = document.getElementById('localVideo');
+      const placeholder = document.getElementById('preview-placeholder');
+
+      const btnScreen = document.getElementById('btn-share-screen');
+      const btnCam = document.getElementById('btn-share-cam');
+      const btnSwitchCam = document.getElementById('btn-switch-cam');
+      const btnRemoteRotate = document.getElementById('btn-remote-rotate');
+      const btnRemoteFit = document.getElementById('btn-remote-fit');
+      const btnStop = document.getElementById('btn-stop');
+
+      let currentStream = null;
+      let currentCall = null;
+      let dataConn = null;
+      let facingMode = 'environment'; // 預設使用後置主鏡頭拍教材
+
+      // 檢查行動瀏覽器是否支援 getDisplayMedia
+      const supportsScreenShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+      if (!supportsScreenShare) {
+        warnEl.classList.remove('hidden');
+        warnEl.textContent = '提示：目前手機瀏覽器未開放直接擷取「手機桌面/其他 App」，建議點擊下方「開啟相機實物投影」拍攝教材或手寫畫面。';
+        btnScreen.style.opacity = '0.5';
+      }
+
+      const peer = new Peer({ config: RTC_CONFIG });
+
+      peer.on('open', () => {
+        statusEl.textContent = '正在配對大螢幕...';
+        dataConn = peer.connect(roomId);
+        dataConn.on('open', () => {
+          statusEl.textContent = '已連上大螢幕！請選擇投影模式';
+          requestWakeLock();
+        });
+      });
+
+      function stopCurrentStream() {
+        if (currentStream) {
+          currentStream.getTracks().forEach(t => t.stop());
+          currentStream = null;
+        }
+        localVideo.srcObject = null;
+        placeholder.classList.remove('hidden');
+      }
+
+      function publishStream(stream, isCamera = false) {
+        stopCurrentStream();
+        currentStream = stream;
+        localVideo.srcObject = stream;
+        placeholder.classList.add('hidden');
+
+        if (currentCall) currentCall.close();
+        currentCall = peer.call(roomId, stream);
+
+        statusEl.textContent = '投影進行中';
+        btnStop.classList.remove('hidden');
+        btnRemoteRotate.classList.remove('hidden');
+        btnRemoteFit.classList.remove('hidden');
+        btnSwitchCam.classList.toggle('hidden', !isCamera);
+
+        // 當使用者從系統通知列按「停止分享」時自動清理
+        stream.getVideoTracks()[0].onended = () => {
+          handleStop();
+        };
+      }
+
+      function handleStop() {
+        stopCurrentStream();
+        if (currentCall) { currentCall.close(); currentCall = null; }
+        if (dataConn && dataConn.open) dataConn.send({ cmd: 'stop' });
+        btnStop.classList.add('hidden');
+        btnSwitchCam.classList.add('hidden');
+        btnRemoteRotate.classList.add('hidden');
+        btnRemoteFit.classList.add('hidden');
+        statusEl.textContent = '已停止投影';
+      }
+
+      // 模式 A：螢幕畫面投影
+      btnScreen.onclick = async () => {
+        if (!supportsScreenShare) {
+          alert('你使用的手機瀏覽器未開放網頁直接錄製系統螢幕（Android Chrome 安全限制）。請改用「相機實物投影」，或在支援螢幕擷取的平板/桌面瀏覽器上操作。');
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 30 } },
+            audio: true
+          });
+          publishStream(stream, false);
+        } catch (err) {
+          statusEl.textContent = '未取得螢幕畫面權限';
+        }
+      };
+
+      // 模式 B：相機實物投影
+      async function startCamera() {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: facingMode },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 }
+            },
+            audio: false
+          });
+          publishStream(stream, true);
+        } catch (err) {
+          alert('無法開啟相機，請確認網址為 HTTPS 且已允許相機權限。');
+        }
+      }
+
+      btnCam.onclick = startCamera;
+
+      btnSwitchCam.onclick = () => {
+        facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+        startCamera();
+      };
+
+      // 手機遠端遙控大螢幕旋轉與滿版
+      btnRemoteRotate.onclick = () => {
+        if (dataConn && dataConn.open) dataConn.send({ cmd: 'rotate' });
+      };
+      btnRemoteFit.onclick = () => {
+        if (dataConn && dataConn.open) dataConn.send({ cmd: 'fit' });
+      };
+      btnStop.onclick = handleStop;
+
+      peer.on('error', (err) => {
+        statusEl.textContent = '連線異常：' + err.type;
+      });
+    }
+  </script>
+</body>
+</html>
